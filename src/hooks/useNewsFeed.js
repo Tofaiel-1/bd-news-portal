@@ -1,7 +1,6 @@
 /**
  * useNewsFeed.js
- * কাস্টম হুক: প্রতি ১ মিনিট (৬০ সেকেন্ড) পরপর শীর্ষ পোর্টাল থেকে রিয়েল-টাইম নিউজ আপডেট,
- * লাইভ কাউন্টডাউন টাইমার, অডিও এলার্ট এবং দিনভিত্তিক আর্কাইভ নিয়ন্ত্রণ করে।
+ * কাস্টম হুক: তাৎক্ষণিক ক্যাশ হাইড্রেশন, ৬০-সেকেন্ড অটো সিঙ্ক এবং দুর্বল ওয়াইফাই হ্যান্ডলিং।
  */
 
 import { useState, useEffect, useCallback } from 'react';
@@ -9,7 +8,7 @@ import {
   enrichNewsWithChannels,
   TOP_TV_CHANNELS
 } from '../services/newsFeedService';
-import { fetchLiveRssNews } from '../services/liveRssService';
+import { fetchLiveRssNews, getCachedLiveNews } from '../services/liveRssService';
 import {
   getCompleteDistrictNewsCoverage,
   formatDateKey
@@ -46,7 +45,7 @@ const playChimeSound = () => {
       osc2.stop(ctx.currentTime + 0.5);
     }, 120);
   } catch {
-    // অডিও ব্লক থাকলে নীরব
+    // নীরব
   }
 };
 
@@ -54,8 +53,14 @@ export default function useNewsFeed() {
   const todayKey = formatDateKey(new Date());
 
   const [selectedDateKey, setSelectedDateKey] = useState(todayKey);
-  const [newsEvents, setNewsEvents] = useState([]);
-  const [isInitialLoading, setIsInitialLoading] = useState(true);
+
+  // প্রথম লোডেই ব্রাউজার ক্যাশ থেকে তাৎক্ষণিকভাবে সংবাদ প্রদর্শন (ধীরগতির ওয়াইফাইতে সাদা স্ক্রিন/দীর্ঘ অপেক্ষা বন্ধ করতে)
+  const [newsEvents, setNewsEvents] = useState(() => {
+    const cached = getCachedLiveNews();
+    return cached.length > 0 ? enrichNewsWithChannels(cached) : [];
+  });
+  const [isInitialLoading, setIsInitialLoading] = useState(() => getCachedLiveNews().length === 0);
+  const [connectionStatus, setConnectionStatus] = useState('live'); // 'live' | 'cached'
 
   const [nextRefreshIn, setNextRefreshIn] = useState(60);
   const [isAutoRefreshActive, setIsAutoRefreshActive] = useState(true);
@@ -69,7 +74,6 @@ export default function useNewsFeed() {
   const [activeChannelId, setActiveChannelId] = useState('all');
   const [selectedSourceType, setSelectedSourceType] = useState('all');
 
-  // নির্বাচিত তারিখ পরিবর্তন হলে সংশ্লিষ্ট দিনের সংবাদ লোড
   useEffect(() => {
     let isMounted = true;
     async function loadDateCoverage() {
@@ -78,13 +82,19 @@ export default function useNewsFeed() {
         const fullCoverage = await getCompleteDistrictNewsCoverage(selectedDateKey);
         const enriched = enrichNewsWithChannels(fullCoverage);
         if (isMounted) {
-          setNewsEvents(enriched);
+          if (enriched.length > 0) {
+            setNewsEvents(enriched);
+            setConnectionStatus(enriched[0]?.isLiveRealTime ? 'live' : 'cached');
+          }
           setLastUpdated(new Date());
           setIsInitialLoading(false);
         }
       } catch (err) {
-        console.warn('Date coverage load failed:', err);
-        if (isMounted) setIsInitialLoading(false);
+        console.warn('Date coverage load notice:', err);
+        if (isMounted) {
+          setConnectionStatus('cached');
+          setIsInitialLoading(false);
+        }
       } finally {
         if (isMounted) setIsRefreshing(false);
       }
@@ -94,7 +104,6 @@ export default function useNewsFeed() {
     return () => { isMounted = false; };
   }, [selectedDateKey]);
 
-  // প্রতি ৬০ সেকেন্ডে রিয়েল-টাইম লাইভ আপডেট (একটি মাত্র সিঙ্গেল এপিআই কল ও প্রকৃত রুট সময় অক্ষুণ্ণ)
   const executeRefresh = useCallback(async () => {
     if (selectedDateKey !== todayKey) return;
 
@@ -104,6 +113,7 @@ export default function useNewsFeed() {
     try {
       const liveItems = await fetchLiveRssNews();
       if (Array.isArray(liveItems) && liveItems.length > 0) {
+        setConnectionStatus('live');
         setNewsEvents(prev => {
           const existingTitles = new Set(prev.map(e => e.canonical_bangla_title));
           const newUnique = liveItems.filter(item => !existingTitles.has(item.canonical_bangla_title));
@@ -112,7 +122,6 @@ export default function useNewsFeed() {
             setLatestBreakingHeadline(newUnique[0].canonical_bangla_title);
           }
 
-          // বিদ্যমান আইটেমগুলোরও time_ago নতুন সময়ের সাপেক্ষে হালনাগাদ করা এবং নতুনগুলো যোগ করে সময়ানুসারে সাজানো
           const merged = [...newUnique, ...prev].map(evt => ({
             ...evt,
             time_ago: getAccurateTimeAgo(evt.published_at, evt.time_ago)
@@ -120,6 +129,8 @@ export default function useNewsFeed() {
           merged.sort((a, b) => new Date(b.published_at || 0) - new Date(a.published_at || 0));
           return merged;
         });
+      } else {
+        setConnectionStatus('cached');
       }
 
       setLastUpdated(new Date());
@@ -130,14 +141,13 @@ export default function useNewsFeed() {
         }
       }
       setNextRefreshIn(60);
-    } catch (err) {
-      console.error('Error refreshing live news:', err);
+    } catch {
+      setConnectionStatus('cached');
     } finally {
       setIsRefreshing(false);
     }
   }, [selectedDateKey, todayKey, isAudioAlertEnabled]);
 
-  // কাউন্টডাউন টিক (কেবল আজকের জন্য)
   useEffect(() => {
     if (!isAutoRefreshActive || selectedDateKey !== todayKey) return;
 
@@ -187,6 +197,7 @@ export default function useNewsFeed() {
   return {
     newsEvents,
     isInitialLoading,
+    connectionStatus,
     channelFilteredEvents,
     activeChannelId,
     setActiveChannelId,

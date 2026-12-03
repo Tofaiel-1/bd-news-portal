@@ -36,13 +36,15 @@ import {
   RotateCw,
   Globe,
   History,
-  Newspaper
+  Newspaper,
+  Wifi
 } from 'lucide-react';
 
 export default function App() {
   const {
     newsEvents,
     isInitialLoading,
+    connectionStatus,
     channelFilteredEvents,
     activeChannelId,
     setActiveChannelId,
@@ -66,7 +68,6 @@ export default function App() {
   const todayKey = formatDateKey(new Date());
   const isViewingPastDate = selectedDateKey && selectedDateKey !== todayKey;
 
-  // ডার্ক মোড / লাইট মোড
   const [isDarkMode, setIsDarkMode] = useState(() => {
     try {
       const saved = localStorage.getItem('bd_news_theme');
@@ -86,9 +87,7 @@ export default function App() {
         document.documentElement.classList.remove('dark');
         localStorage.setItem('bd_news_theme', 'light');
       }
-    } catch (e) {
-      console.warn('Dark mode sync error:', e);
-    }
+    } catch {}
   }, [isDarkMode]);
 
   const toggleDarkMode = () => setIsDarkMode(prev => !prev);
@@ -99,7 +98,6 @@ export default function App() {
   const [activeFeedTab, setActiveFeedTab] = useState('all_verified');
   const [selectedTrendingTag, setSelectedTrendingTag] = useState(null);
 
-  // বুকমার্ক (LocalStorage)
   const [bookmarkedEventIds, setBookmarkedEventIds] = useState(() => {
     try {
       const bMarks = localStorage.getItem('bd_bookmarks');
@@ -109,7 +107,6 @@ export default function App() {
     }
   });
 
-  // সমস্ত সক্রিয় মডাল স্টেটসমূহ
   const [detailModalEvent, setDetailModalEvent] = useState(null);
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
   const [isBriefingModalOpen, setIsBriefingModalOpen] = useState(false);
@@ -131,7 +128,7 @@ export default function App() {
     );
   };
 
-  // লাইভ ব্রেকিং টিকার আইটেমসমূহ (তাজা ও বর্তমান খবর থেকে স্বয়ংক্রিয়ভাবে প্রস্তুত)
+  // লাইভ ব্রেকিং টিকার
   const liveTickerItems = useMemo(() => {
     return newsEvents.slice(0, 12).map((item, idx) => ({
       id: `brk-${item.id || idx}`,
@@ -142,7 +139,7 @@ export default function App() {
     }));
   }, [newsEvents]);
 
-  // ক্যাটাগরি অনুসারে সংবাদের সংখ্যা (NFC normalized)
+  // ক্যাটাগরি গণনা
   const categoryCounts = useMemo(() => {
     const counts = { all: newsEvents.length };
     newsEvents.forEach(e => {
@@ -154,7 +151,6 @@ export default function App() {
     return counts;
   }, [newsEvents]);
 
-  // সক্রিয় ফিল্টার সংখ্যা
   const activeFilterCount = useMemo(() => {
     let count = 0;
     if (activeFeedTab !== 'all_verified') count++;
@@ -178,7 +174,6 @@ export default function App() {
     changeDateKey(formatDateKey(new Date()));
   };
 
-  // বহু-মাত্রিক ফিল্টার করা সংবাদ তালিকা
   const filteredEvents = useMemo(() => {
     let list = channelFilteredEvents(newsEvents);
 
@@ -219,7 +214,6 @@ export default function App() {
     setCurrentPage(1);
   }, [selectedScope, selectedCategory, activeFeedTab, selectedTrendingTag, selectedDateKey, activeChannelId, selectedSourceType]);
 
-  // শীর্ষ গুরুত্বপূর্ণ সংবাদ তালিকা (টপ ৭টি)
   const topImportantNews = useMemo(() => {
     return getTopImportantNews(filteredEvents, 7);
   }, [filteredEvents]);
@@ -237,7 +231,6 @@ export default function App() {
     return regularStories.slice(start, start + pageSize);
   }, [regularStories, currentPage, pageSize]);
 
-  // সংরক্ষিত ও ডাইজেস্ট লিস্ট
   const bookmarkedEvents = useMemo(() => {
     return newsEvents.filter(e => bookmarkedEventIds.includes(e.id));
   }, [newsEvents, bookmarkedEventIds]);
@@ -283,7 +276,7 @@ export default function App() {
         onToggleAudio={setIsAudioAlertEnabled}
       />
 
-      {/* নতুন লাইভ আপডেট নোটিফিকেশন ব্যানার */}
+      {/* নতুন লাইভ আপডেট ব্যানার */}
       {newItemsCount > 0 && (
         <div
           onClick={acknowledgeNewItems}
@@ -303,9 +296,29 @@ export default function App() {
       )}
 
       {/* প্রধান কন্টেন্ট এরিয়া */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-6 flex-1 space-y-6 sm:space-y-7 w-full">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-4 sm:py-5 flex-1 space-y-4 sm:space-y-5 w-full">
 
-        {/* শীর্ষ গুরুত্বপূর্ণ সংবাদ শোকেস */}
+        {/* ধীরগতির ওয়াইফাই / ক্যাশ মোড স্ট্যাটাস বার */}
+        {connectionStatus === 'cached' && !isViewingPastDate && (
+          <div className="px-3.5 py-2 rounded-2xl bg-sky-50/90 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/70 flex items-center justify-between gap-2 text-xs text-sky-900 dark:text-sky-200">
+            <div className="flex items-center gap-2 min-w-0">
+              <Wifi className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+              <span className="truncate font-medium">
+                তাৎক্ষণিক ক্যাশ মোডে সংবাদ প্রদর্শিত হচ্ছে (ওয়াইফাই সংযোগ ধীরে কাজ করলে এটি সাহায্য করে)।
+              </span>
+            </div>
+            <button
+              onClick={manualRefresh}
+              disabled={isRefreshing}
+              className="px-2.5 py-1 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-bold flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
+            >
+              <RotateCw className={`w-3 h-3 ${isRefreshing ? 'animate-spin' : ''}`} />
+              <span>সিঙ্ক করুন</span>
+            </button>
+          </div>
+        )}
+
+        {/* ১. শীর্ষ গুরুত্বপূর্ণ সংবাদ শোকেস */}
         {isInitialLoading && newsEvents.length === 0 ? (
           <HeroSkeleton />
         ) : topImportantNews.length > 0 ? (
@@ -314,7 +327,7 @@ export default function App() {
             onOpenDetail={(evt) => setDetailModalEvent(evt)}
           />
         ) : (
-          <div className="p-12 bg-white dark:bg-stone-900 rounded-3xl border border-stone-200 dark:border-stone-800 text-center flex flex-col items-center justify-center gap-3">
+          <div className="p-10 bg-white dark:bg-stone-900 rounded-3xl border border-stone-200 dark:border-stone-800 text-center flex flex-col items-center justify-center gap-3">
             <p className="text-stone-600 dark:text-stone-400 text-sm font-medium">নির্বাচিত ফিল্টারে এই মুহূর্তে কোনো সংবাদ নেই।</p>
             <button
               onClick={handleResetAllFilters}
@@ -325,99 +338,79 @@ export default function App() {
           </div>
         )}
 
-        {/* জাতীয় পরিস্থিতি পর্যবেক্ষণ ও দৈনিক বুলেটিন বেন্টো */}
-        <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-          <div className="lg:col-span-8 p-5 sm:p-6 rounded-3xl bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-newspaper dark:shadow-2xl border border-stone-200/90 dark:border-stone-800 flex flex-col justify-between relative overflow-hidden transition-colors">
-            <div className="absolute top-0 right-0 w-32 h-32 bg-emerald-500/10 rounded-full blur-2xl pointer-events-none" />
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-serif text-xs sm:text-[13px] font-bold tracking-wide text-emerald-700 dark:text-emerald-400 flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping inline-block" />
-                  সরাসরি জাতীয় ও আন্তর্জাতিক নিউজ পোর্টাল
-                </span>
-                <span className="font-serif text-xs font-bold text-stone-800 dark:text-stone-200 bg-stone-100 dark:bg-stone-800 px-3 py-1 rounded-full border border-stone-200 dark:border-stone-700">
-                  ২৪/৭ লাইভ
-                </span>
-              </div>
-              <h3 className="font-serif text-xl sm:text-2xl font-bold text-stone-950 dark:text-stone-50 mt-3 leading-snug">
-                {selectedScope === 'international' ? 'আন্তর্জাতিক ও বিশ্ব সংবাদ নেটওয়ার্ক' : 'সারাদেশ ও জাতীয় সংবাদ প্রবাহ'}
-              </h3>
-              <p className="font-serif text-sm sm:text-[15px] text-stone-700 dark:text-stone-200 mt-2.5 leading-relaxed font-normal">
-                {selectedScope === 'international'
-                  ? 'বিবিসি বাংলা, প্রথম আলো, বিডিনিউজ ২৪ এবং বাংলা ট্রিবিউন থেকে বিশ্বের সর্বশেষ আন্তর্জাতিক খবর লাইভ আপডেট হচ্ছে।'
-                  : 'প্রথম আলো, বিডিনিউজ ২৪, দৈনিক ইত্তেফাক, বাংলা ট্রিবিউন, দেশ রূপান্তর ও চ্যানেল আই থেকে সর্বশেষ খবর সরাসরি একসাথে পড়ুন।'}
-              </p>
-            </div>
-            <div className="mt-4 pt-4 border-t border-stone-200 dark:border-stone-800 space-y-2.5">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <div className="flex items-center justify-between text-xs bg-stone-50 dark:bg-stone-800/70 p-2.5 rounded-xl border border-stone-100 dark:border-stone-700/60">
-                  <span className="font-serif font-bold text-stone-700 dark:text-stone-300">সক্রিয় পোর্টাল:</span>
-                  <span className="font-serif font-bold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/70 px-2 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800">৭+ শীর্ষ মিডিয়া</span>
-                </div>
-                <div className="flex items-center justify-between text-xs bg-stone-50 dark:bg-stone-800/70 p-2.5 rounded-xl border border-stone-100 dark:border-stone-700/60">
-                  <span className="font-serif font-bold text-stone-700 dark:text-stone-300">অটো-রিফ্রেশ:</span>
-                  <span className="font-serif font-bold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/70 px-2 py-0.5 rounded-md border border-amber-200 dark:border-amber-800">১ মিনিটে সিঙ্ক</span>
-                </div>
-                <div className="flex items-center justify-between text-xs bg-stone-50 dark:bg-stone-800/70 p-2.5 rounded-xl border border-stone-100 dark:border-stone-700/60">
-                  <span className="font-serif font-bold text-stone-700 dark:text-stone-300">প্রকাশ সময়:</span>
-                  <span className="font-serif font-bold text-teal-800 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/70 px-2 py-0.5 rounded-md border border-teal-200 dark:border-teal-800">আসল রুট সময়</span>
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-2 mt-2">
-                <button
-                  onClick={() => { setSelectedScope('bangladesh'); setActiveFeedTab('bangladesh'); }}
-                  className={"py-2 px-2 rounded-xl font-serif font-bold text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer border " + (selectedScope === 'bangladesh'
-                    ? 'bg-emerald-700 text-white border-emerald-600 shadow-md ring-2 ring-emerald-500/30'
-                    : 'bg-stone-50 dark:bg-stone-800 text-stone-800 dark:text-stone-200 border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-700'
-                  )}
-                >
-                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                  <span>🇧🇩 সারাদেশ</span>
-                </button>
-                <button
-                  onClick={() => { setSelectedScope('international'); setActiveFeedTab('international'); }}
-                  className={"py-2 px-2 rounded-xl font-serif font-bold text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer border " + (selectedScope === 'international'
-                    ? 'bg-sky-700 text-white border-sky-600 shadow-md ring-2 ring-sky-500/30'
-                    : 'bg-stone-50 dark:bg-stone-800 text-stone-800 dark:text-stone-200 border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-700'
-                  )}
-                >
-                  <Globe className="w-3.5 h-3.5 text-sky-400" />
-                  <span>🌍 আন্তর্জাতিক</span>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className="lg:col-span-4 p-5 rounded-3xl bg-emerald-50/90 dark:bg-stone-900 border border-emerald-300 dark:border-stone-800 flex flex-col justify-between gap-4 shadow-sm transition-colors">
-            <div className="space-y-3">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-emerald-700 dark:bg-emerald-600 text-white flex items-center justify-center flex-shrink-0 shadow-md">
-                  <FileText className="w-5 h-5" />
+        {/* ২. কমপ্যাক্ট ৩-কার্ড ইউটিলিটি বেন্টো (দৈনিক বুলেটিন, আবহাওয়া-নামাজ ও লাইভ টিভি) */}
+        <section className="grid grid-cols-1 md:grid-cols-3 gap-3.5 items-stretch">
+          {/* ক) মিনিমাইজড দৈনিক সংবাদ বুলেটিন কার্ড */}
+          <div className="p-3.5 rounded-2xl bg-gradient-to-br from-emerald-50/90 via-white to-teal-50/50 dark:from-stone-900 dark:via-stone-900 dark:to-emerald-950/30 border border-emerald-200/80 dark:border-stone-800 shadow-2xs flex flex-col justify-between gap-2.5 transition-colors">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-emerald-700 dark:bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                  <FileText className="w-4 h-4" />
                 </div>
                 <div>
-                  <h4 className="font-serif text-base font-bold text-emerald-950 dark:text-emerald-300">
+                  <h4 className="font-serif text-sm font-bold text-emerald-950 dark:text-emerald-300 leading-tight">
                     দৈনিক সংবাদ বুলেটিন
                   </h4>
-                  <p className="font-serif text-xs font-bold text-emerald-800 dark:text-stone-300">
-                    সারাদেশ ও বিশ্বের তাজা সারাংশ
-                  </p>
+                  <span className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
+                    ৭+ শীর্ষ পোর্টাল • সারাদেশ ও বিশ্ব
+                  </span>
                 </div>
               </div>
-              <p className="text-xs text-stone-600 dark:text-stone-300 leading-relaxed">
-                আজকের দিনের প্রধান প্রধান আলোচিত ঘটনা, অর্থনীতি ও আন্তর্জাতিক খবরের এক নজরে সংক্ষিপ্ত বুলেটিন পড়ুন ও সংরক্ষণ করুন।
-              </p>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800 shrink-0">
+                ১ মিনিট সিঙ্ক
+              </span>
             </div>
+
+            <p className="text-[11px] text-stone-600 dark:text-stone-300 leading-snug line-clamp-2">
+              আজকের প্রধান শীর্ষ ৫টি খবরের এক নজরে সংক্ষিপ্ত সারসংক্ষেপ ও প্রিন্ট সংস্করণ পড়ুন।
+            </p>
+
             <button
               onClick={() => setIsBriefingModalOpen(true)}
-              className="w-full py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white font-serif text-xs font-bold shadow-md shadow-emerald-700/20 transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
+              className="w-full py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white font-serif text-xs font-bold shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
             >
               <span>আজকের বুলেটিন পড়ুন</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
+
+          {/* খ) মিনিমাইজড আবহাওয়া ও নামাজের ওয়াক্ত */}
+          <WeatherPrayerWidget
+            compact={true}
+            divisionId="dhaka"
+            districtBn="ঢাকা"
+          />
+
+          {/* গ) মিনিমাইজড লাইভ টিভি হাব */}
+          <div className="p-3.5 rounded-2xl bg-gradient-to-br from-red-600 via-rose-600 to-pink-600 text-white shadow-sm flex flex-col justify-between gap-2.5 relative overflow-hidden">
+            <div className="flex items-center justify-between">
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/20 backdrop-blur-md flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
+                লাইভ টিভি হাব
+              </span>
+              <Tv className="w-4 h-4 text-white/90" />
+            </div>
+
+            <div>
+              <h4 className="font-serif text-sm sm:text-base font-black leading-snug">
+                সময়, যমুনা, একাত্তর ও শীর্ষ টিভি লাইভ
+              </h4>
+              <p className="text-[11px] text-white/90 mt-0.5 line-clamp-1">
+                এক ক্লিকে ২৪/৭ সরাসরি টিভি সম্প্রচার দেখুন।
+              </p>
+            </div>
+
+            <button
+              onClick={() => setIsLiveTvModalOpen(true)}
+              className="w-full py-2 rounded-xl bg-white text-red-700 font-bold text-xs shadow-xs hover:bg-stone-100 transition-all flex items-center justify-center gap-1.5 active:scale-95 cursor-pointer"
+            >
+              <Tv className="w-3.5 h-3.5 text-red-600" />
+              <span>লাইভ সম্প্রচার চালু করুন</span>
+            </button>
+          </div>
         </section>
 
-        {/* সমন্বিত ফিল্টার বার */}
+        {/* ৩. সমন্বিত ফিল্টার বার */}
         <UnifiedFilterBar
           activeFeedTab={activeFeedTab}
           onSelectFeedTab={(tabId) => {
@@ -447,53 +440,20 @@ export default function App() {
           todayLiveCount={selectedDateKey === todayKey ? newsEvents.length : 0}
         />
 
-        {/* ইউটিলিটি ও ইনফরমেশন বেন্টো গ্রিড */}
-        <section className="grid grid-cols-1 md:grid-cols-3 gap-5 items-stretch">
-          <WeatherPrayerWidget
-            compact={true}
-            divisionId="dhaka"
-            districtBn="ঢাকা"
-          />
-
+        {/* ৪. মিনিমাইজড ও আপগ্রেডেড ট্রেন্ডিং টপিক + দিন/মাস/বছর আর্কাইভ বার */}
+        <div className="space-y-2.5">
           <TrendingBar
             selectedTag={selectedTrendingTag}
             onSelectTag={(tag) => setSelectedTrendingTag(tag)}
           />
 
-          <div className="p-5 rounded-3xl bg-gradient-to-br from-red-600 via-rose-600 to-pink-600 text-white shadow-xl space-y-3 relative overflow-hidden flex flex-col justify-between">
-            <div className="flex items-center justify-between">
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-white/20 backdrop-blur-md flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
-                লাইভ টিভি হাব
-              </span>
-              <Tv className="w-4 h-4 text-white" />
-            </div>
-
-            <h4 className="font-serif text-lg font-black leading-snug">
-              সময়, যমুনা, একাত্তর ও শীর্ষ চ্যানেল লাইভ দেখুন
-            </h4>
-
-            <p className="text-xs text-white/90 leading-relaxed font-medium">
-              সরাসরি সম্প্রচার ও ব্রেকিং বুলেটিন এক ক্লিকে দেখার বিশেষ ব্যবস্থা।
-            </p>
-
-            <button
-              onClick={() => setIsLiveTvModalOpen(true)}
-              className="w-full py-2.5 rounded-2xl bg-white text-red-700 font-bold text-xs shadow-md hover:bg-stone-100 transition-all flex items-center justify-center gap-2 active:scale-95 cursor-pointer"
-            >
-              <Tv className="w-4 h-4 text-red-600" />
-              <span>লাইভ সম্প্রচার চালু করুন</span>
-            </button>
-          </div>
-        </section>
-
-        {/* দিন, মাস ও বছর ভিত্তিক সংবাদ আর্কাইভ বার */}
-        <DateArchiveBar
-          selectedDateKey={selectedDateKey}
-          onSelectDateKey={(k) => changeDateKey(k)}
-          totalEventsForDate={filteredEvents.length}
-          todayLiveCount={selectedDateKey === todayKey ? newsEvents.length : 0}
-        />
+          <DateArchiveBar
+            selectedDateKey={selectedDateKey}
+            onSelectDateKey={(k) => changeDateKey(k)}
+            totalEventsForDate={filteredEvents.length}
+            todayLiveCount={selectedDateKey === todayKey ? newsEvents.length : 0}
+          />
+        </div>
 
         {/* অতীত তারিখ নির্বাচনের নোটিশ ব্যানার */}
         {isViewingPastDate && (
@@ -521,7 +481,7 @@ export default function App() {
           </div>
         )}
 
-        {/* প্রধান নিউজ ফিড গ্রিড */}
+        {/* ৫. প্রধান নিউজ ফিড গ্রিড */}
         <section id="news-feed-grid" className="w-full scroll-mt-24 space-y-4 pt-1">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-2.5 border-b border-stone-200 dark:border-stone-800">
             <div className="flex items-center gap-2.5">
@@ -597,7 +557,6 @@ export default function App() {
 
         {/* বিশেষ ডাইজেস্ট ও পাঠক হাব (৩-কলাম বেন্টো) */}
         <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-4">
-          {/* ১. আন্তর্জাতিক বিশ্ব ডাইজেস্ট */}
           <div className="bg-white dark:bg-stone-900 rounded-3xl border border-stone-200 dark:border-stone-800 p-5 shadow-newspaper dark:shadow-xl space-y-3.5 transition-colors">
             <div className="flex items-center justify-between pb-2.5 border-b border-stone-100 dark:border-stone-800">
               <div className="flex items-center gap-2">
@@ -638,7 +597,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* ২. আলোচিত জাতীয় সংবাদ */}
           <div className="bg-white dark:bg-stone-900 rounded-3xl border border-stone-200 dark:border-stone-800 p-5 shadow-newspaper dark:shadow-xl space-y-3.5 transition-colors">
             <div className="flex items-center justify-between pb-2.5 border-b border-stone-100 dark:border-stone-800">
               <div className="flex items-center gap-2">
@@ -674,7 +632,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* ৩. আপনার সংরক্ষিত সংবাদ ও ৬০-সেকেন্ড শর্টস হাব */}
           <div className="p-5 rounded-3xl bg-gradient-to-br from-emerald-950 via-stone-900 to-teal-950 text-white shadow-xl space-y-4 border border-emerald-500/20 flex flex-col justify-between">
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
@@ -765,6 +722,7 @@ export default function App() {
         <BriefingModal
           events={newsEvents}
           onClose={() => setIsBriefingModalOpen(false)}
+          onOpenDetail={(evt) => setDetailModalEvent(evt)}
         />
       )}
 

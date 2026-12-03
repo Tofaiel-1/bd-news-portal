@@ -304,7 +304,7 @@ function getTimeAgoLabel(pubDate) {
   return `${toBanglaNumber(diffDays)} দিন আগে`;
 }
 
-// সাধারণ নিউজ আইটেম অবজেক্ট বিল্ডার
+// সাধারণ নিউজ আইটেম অবজেক্ট বিল্ডার (অপ্রয়োজনীয় ডুপ্লিকেট ফিল্ডমুক্ত হালকা পেলোড)
 function buildNewsItem({
   id,
   title,
@@ -322,60 +322,35 @@ function buildNewsItem({
   const isIntl = category === 'আন্তর্জাতিক ও বিশ্ব' || sourceId === 'bbcbangla';
   const isoDate = publishedDate.toISOString();
   const diffHours = (Date.now() - publishedDate.getTime()) / (1000 * 60 * 60);
+  const rawSummary = summary || title;
+  const compactContent = fullContent && fullContent.length > rawSummary.length + 30
+    ? (fullContent.length > 520 ? `${fullContent.slice(0, 520)}...` : fullContent)
+    : undefined;
 
   return {
     id,
     canonical_bangla_title: title,
-    canonical_english_title: '',
-    summary_bangla: summary || title,
-    full_news_content: fullContent || summary || title,
-    ai_generated_summary: `${sourceNameBn} থেকে সংগৃহীত সর্বশেষ প্রকাশিত প্রতিবেদন।`,
+    summary_bangla: rawSummary,
+    ...(compactContent ? { full_news_content: compactContent } : {}),
     category,
     scope: isIntl ? 'international' : 'bangladesh',
     scopeLabel: isIntl ? 'আন্তর্জাতিক' : 'সারাদেশ',
-    location: isIntl ? {
-      scope: 'international',
-      scopeLabel: 'আন্তর্জাতিক',
-      nameBn: 'আন্তর্জাতিক',
-      flag: '🌍'
-    } : {
-      scope: 'bangladesh',
-      scopeLabel: 'সারাদেশ',
-      nameBn: 'বাংলাদেশ',
-      flag: '🇧🇩'
-    },
     published_at: isoDate,
     dateKey: isoDate.slice(0, 10),
     time_ago: getTimeAgoLabel(publishedDate),
     sourceType,
-    sourceChannel: {
-      id: sourceId,
-      nameBn: sourceNameBn,
-      type: sourceType === 'tv_media' ? 'জাতীয় টেলিভিশন' : 'জাতীয় গণমাধ্যম',
-      badgeColor: sourceColor,
-      videoUrl: link,
-      verified: true
-    },
     primarySource: {
       id: sourceId,
       nameBn: sourceNameBn,
-      type: 'জাতীয় গণমাধ্যম',
       color: sourceColor,
-      verified: true,
-      website: link
+      verified: true
     },
     status: 'officially_confirmed',
     confidence: 98,
     freshness: diffHours <= 2 ? 'breaking' : 'latest',
     image_url: imageUrl,
     articleUrl: link,
-    isLiveRealTime: true,
-    independence: {
-      independent_source_count: 2,
-      independent_sources: [
-        { name: sourceNameBn, type: 'মূল গণমাধ্যম', articleUrl: link }
-      ]
-    }
+    isLiveRealTime: true
   };
 }
 
@@ -398,7 +373,7 @@ function extractQuintypeBodyText(story) {
 // ১. প্রথম আলো Quintype লাইভ ফেচার (সরাসরি মিলিসেকেন্ড সময় ও আসল ফটো)
 async function fetchProthomAloJson() {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 4000);
+  const timeoutId = setTimeout(() => controller.abort(), 3200);
   try {
     const res = await fetch('https://www.prothomalo.com/api/v1/collections/latest-all?limit=25', {
       signal: controller.signal,
@@ -453,7 +428,7 @@ async function fetchProthomAloJson() {
 // ২. বিডিনিউজ২৪ Quintype লাইভ ফেচার (সরাসরি মিলিসেকেন্ড সময় ও আসল ফটো)
 async function fetchBdnews24Json() {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 4000);
+  const timeoutId = setTimeout(() => controller.abort(), 3200);
   try {
     const res = await fetch('https://bangla.bdnews24.com/api/v1/stories?limit=25', {
       signal: controller.signal,
@@ -508,7 +483,7 @@ async function fetchBdnews24Json() {
 async function fetchArticleMetadata(url) {
   if (!url) return {};
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 2200);
+  const timeoutId = setTimeout(() => controller.abort(), 1400);
   try {
     const res = await fetch(url, {
       signal: controller.signal,
@@ -583,7 +558,7 @@ const RSS_FEEDS = [
 
 async function fetchRssFeed(feed) {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 4000);
+  const timeoutId = setTimeout(() => controller.abort(), 3200);
   try {
     const response = await fetch(feed.url, {
       signal: controller.signal,
@@ -661,7 +636,7 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Cache-Control', 's-maxage=60, stale-while-revalidate=120');
+  res.setHeader('Cache-Control', 's-maxage=60, stale-while-revalidate=300');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();

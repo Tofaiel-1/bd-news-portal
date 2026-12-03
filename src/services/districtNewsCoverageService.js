@@ -1,17 +1,39 @@
 /**
  * districtNewsCoverageService.js
  * দিন, মাস ও বছর ভিত্তিক ঐতিহাসিক সংবাদ আর্কাইভ ও ডেটা ম্যানেজমেন্ট সার্ভিস।
- * 
- * মূল বৈশিষ্ট্য:
- * ১. আজকের তাজা খবর (Today) সর্বদা সামনে থাকবে।
- * ২. গতকাল (Yesterday) বা আগের দিনের খবর পেছনের তারিখে সংরক্ষিত থাকবে, সামনে মিশবে না।
- * ৩. দিন, মাস ও বছর ভিত্তিক ফিল্টারিং ও স্পেসিফিক ক্যালেন্ডার ডেট ব্রাউজিং।
+ *
+ * পারফরম্যান্স অপ্টিমাইজেশন:
+ * আজকের (Today) পেজ লোডে ১.৭ মেগাবাইটের ভারী আর্কাইভ ডাটাবেজ ডাউনলোড না করে
+ * শুধুমাত্র আর্কাইভ তারিখ বা অফলাইন প্রয়োজনে ডাইনামিক ইম্পোর্ট ব্যবহার করে।
  */
 
-import { REAL_MEDIA_NEWS_DATA } from '../data/realMediaNewsData.js';
-import { fetchLiveRssNews } from './liveRssService.js';
+import { fetchLiveRssNews, getCachedLiveNews } from './liveRssService.js';
 
-// দিনভিত্তিক অফসেট ডেট ফরম্যাটার (YYYY-MM-DD)
+// আর্কাইভ ডাটাবেজের তারিখভিত্তিক হালকা সূচী (ডাটাবেজ লোড ছাড়াই দ্রুত গণনার জন্য)
+const ARCHIVE_DATE_COUNTS = {
+  '2026-11-20': 179, '2026-11-19': 113, '2026-11-18': 14, '2026-11-17': 10,
+  '2026-11-16': 8, '2026-11-15': 6, '2026-11-14': 2, '2026-11-13': 3,
+  '2026-11-12': 1, '2026-11-11': 1, '2026-11-09': 2, '2026-11-08': 1,
+  '2026-11-07': 1, '2026-11-06': 1, '2026-11-05': 5, '2026-11-03': 2,
+  '2026-11-02': 3, '2026-10-31': 2, '2026-10-30': 3, '2026-10-29': 2,
+  '2026-10-27': 1, '2026-10-24': 3, '2026-10-21': 1, '2026-10-12': 1,
+  '2026-10-07': 2, '2026-10-06': 1, '2024-06-15': 1, '2024-05-20': 1,
+  '2024-05-09': 1, '2024-05-01': 1, '2024-02-27': 1, '2024-02-25': 1,
+  '2024-01-19': 1, '2024-01-17': 1, '2024-01-14': 1, '2023-11-28': 1,
+  '2023-09-19': 1, '2023-08-27': 1, '2023-08-03': 1, '2023-07-27': 1,
+  '2023-02-03': 1
+};
+const TOTAL_ARCHIVE_STORIES = 383;
+
+let cachedArchiveModule = null;
+async function loadArchiveData() {
+  if (!cachedArchiveModule) {
+    const mod = await import('../data/realMediaNewsData.js');
+    cachedArchiveModule = mod.REAL_MEDIA_NEWS_DATA || [];
+  }
+  return cachedArchiveModule;
+}
+
 export const formatDateKey = (dateObj) => {
   if (!dateObj) return '';
   const y = dateObj.getFullYear();
@@ -20,7 +42,6 @@ export const formatDateKey = (dateObj) => {
   return `${y}-${m}-${d}`;
 };
 
-// বাংলা সংখ্যা রূপান্তরকারী
 const bnDigits = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
 export const toBanglaDigit = (num) => String(num ?? 0).replace(/[0-9]/g, d => bnDigits[d]);
 
@@ -29,17 +50,17 @@ export const BANGLA_MONTHS = [
   'জুলাই', 'আগস্ট', 'সেপ্টেম্বর', 'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর'
 ];
 
-// বাংলা তারিখ লেবেল (যেমন: "২০ নভেম্বর ২০২৬")
 export const formatBanglaDateLabel = (dateInput) => {
   if (!dateInput) return '';
   let dateObj = dateInput;
   if (typeof dateInput === 'string') {
-    // "YYYY-MM-DD" বা "YYYY-MM" নিরাপদ পার্সিং (টাইমজোন বিচ্যুতিহীন)
     const parts = dateInput.split('-');
     if (parts.length === 3) {
       dateObj = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
     } else if (parts.length === 2) {
       return `${BANGLA_MONTHS[Number(parts[1]) - 1]} ${toBanglaDigit(parts[0])}`;
+    } else if (dateInput.length === 4) {
+      return `বছর ${toBanglaDigit(dateInput)}`;
     } else {
       return toBanglaDigit(dateInput);
     }
@@ -51,20 +72,8 @@ export const formatBanglaDateLabel = (dateInput) => {
   return `${day} ${month} ${year}`;
 };
 
-// ডাটাবেজের সকল সংবাদের তারিখ অনুযায়ী সুবিন্যস্ত ম্যাপ
-export const getArchiveDateCounts = () => {
-  const counts = {};
-  const todayKey = formatDateKey(new Date());
-  REAL_MEDIA_NEWS_DATA.forEach(item => {
-    const dKey = item.published_at ? item.published_at.slice(0, 10) : todayKey;
-    counts[dKey] = (counts[dKey] || 0) + 1;
-  });
-  return counts;
-};
+export const getArchiveDateCounts = () => ({ ...ARCHIVE_DATE_COUNTS });
 
-/**
- * গত ৭-১৪ দিনের তারিখ তালিকা প্রস্তুত করা (দিনভিত্তিক কুইক পিলসের জন্য)
- */
 export const getPastDaysList = (daysCount = 7) => {
   const list = [];
   const today = new Date();
@@ -95,15 +104,12 @@ export const getPastDaysList = (daysCount = 7) => {
   return list;
 };
 
-/**
- * উপলব্ধ সকল বছর, মাস ও তারিখের তালিকা প্রস্তুত করা (ড্রপডাউন ও অ্যাডভান্সড সার্চের জন্য)
- */
 export const getAvailableArchiveSummary = () => {
   const dateCounts = getArchiveDateCounts();
   const sortedDates = Object.keys(dateCounts).sort((a, b) => b.localeCompare(a));
 
-  const yearsSet = new Set();
-  const monthsMap = {}; // '2026-11': count
+  const yearsSet = new Set([String(new Date().getFullYear())]);
+  const monthsMap = {};
 
   sortedDates.forEach(d => {
     const [year, month] = d.split('-');
@@ -119,86 +125,78 @@ export const getAvailableArchiveSummary = () => {
     years: Array.from(yearsSet).sort((a, b) => b.localeCompare(a)),
     monthsMap,
     dateCounts,
-    totalStories: REAL_MEDIA_NEWS_DATA.length
+    totalStories: TOTAL_ARCHIVE_STORIES
   };
 };
 
 /**
- * দিন, মাস ও বছর ভিত্তিক সুনির্দিষ্ট সংবাদ ফেচার:
- * - আজ (todayKey) নির্বাচন করলে শুধুমাত্র আজকের তাজা খবর + লাইভ আরএসএস দেখাবে (গতকালের খবর সামনে আসবে না)।
- * - কোনো নির্দিষ্ট তারিখ (যেমন: "2026-11-19") নির্বাচন করলে শুধুমাত্র সেই তারিখের খবর দেখাবে।
- * - কোনো নির্দিষ্ট মাস (যেমন: "2026-11") নির্বাচন করলে সেই মাসের সকল খবর দেখাবে।
- * - 'all' নির্বাচন করলে সকল ঐতিহাসিক আর্কাইভ দেখাবে।
+ * দিন, মাস ও বছর ভিত্তিক সুনির্দিষ্ট সংবাদ ফেচার (লেজি আর্কাইভ লোডিংসহ)
  */
 export async function getCompleteDistrictNewsCoverage(dateKey = null) {
   const todayKey = formatDateKey(new Date());
   const activeDateKey = dateKey || todayKey;
   const isToday = activeDateKey === todayKey;
 
-  // ১. নির্দিষ্ট তারিখ / মাস / বছর অনুসারে আসল মিডিয়া ডাটাবেজ ফিল্টার
-  let filteredBaseline = [];
-  if (activeDateKey === 'all') {
-    filteredBaseline = REAL_MEDIA_NEWS_DATA.map(evt => ({
-      ...evt,
-      dateKey: evt.published_at ? evt.published_at.slice(0, 10) : todayKey
-    }));
-  } else if (activeDateKey.length === 7) {
-    // মাসভিত্তিক ফিল্টারিং (যেমন: "2026-11")
-    filteredBaseline = REAL_MEDIA_NEWS_DATA
-      .filter(evt => {
-        const itemDate = evt.published_at ? evt.published_at.slice(0, 7) : todayKey.slice(0, 7);
-        return itemDate === activeDateKey;
-      })
-      .map(evt => ({
-        ...evt,
-        dateKey: evt.published_at ? evt.published_at.slice(0, 10) : todayKey
-      }));
-  } else if (activeDateKey.length === 4) {
-    // বছরভিত্তিক ফিল্টারিং (যেমন: "2026")
-    filteredBaseline = REAL_MEDIA_NEWS_DATA
-      .filter(evt => {
-        const itemDate = evt.published_at ? evt.published_at.slice(0, 4) : todayKey.slice(0, 4);
-        return itemDate === activeDateKey;
-      })
-      .map(evt => ({
-        ...evt,
-        dateKey: evt.published_at ? evt.published_at.slice(0, 10) : todayKey
-      }));
-  } else {
-    // সুনির্দিষ্ট দিনভিত্তিক ফিল্টারিং (যেমন: "2026-11-20" অথবা "2026-11-23")
-    filteredBaseline = REAL_MEDIA_NEWS_DATA
-      .filter(evt => {
-        const itemDate = evt.published_at ? evt.published_at.slice(0, 10) : todayKey;
-        return itemDate === activeDateKey;
-      })
-      .map(evt => ({
-        ...evt,
-        dateKey: activeDateKey
-      }));
-
-    // লাইভ পোর্টাল না চললে বা অফলাইন অবস্থায় কেবল ব্যাকআপ সংবাদ দেখাবে;
-    // রিয়েল-টাইম লাইভ সংবাদ থাকলে পুরোনো দিনের আর্কাইভকে আজকের তারিখ হিসেবে মিশ্রিত করা হবে না
-  }
-
-  // ২. যদি আজকের তারিখ হয়, তবে লাইভ আরএসএস/এপিআই থেকে তাজা সংবাদ ফেচ
   let liveRss = [];
   if (isToday) {
     try {
       liveRss = await fetchLiveRssNews();
     } catch (e) {
-      console.warn('Live RSS integration in coverage service:', e);
+      console.warn('Live RSS fetch notice:', e);
     }
 
-    // লাইভ এপিআই ব্যর্থ হলে বা খুবই কম আইটেম (< ১২) থাকলে ব্যাকআপ বেসলাইন ব্যবহার
-    if (filteredBaseline.length === 0 && liveRss.length < 12) {
-      filteredBaseline = REAL_MEDIA_NEWS_DATA.slice(0, 60).map(evt => ({
+    // লাইভ সফল হলে ১.৭MB আর্কাইভ লোড করার কোনো প্রয়োজন নেই
+    if (liveRss.length >= 8) {
+      liveRss.sort((a, b) => new Date(b.published_at || 0) - new Date(a.published_at || 0));
+      return liveRss;
+    }
+
+    // যদি লাইভ ব্যর্থ হয়, তবে ব্রাউজার ক্যাশ দেখাবে
+    const cached = getCachedLiveNews();
+    if (cached.length >= 8) {
+      return cached;
+    }
+  }
+
+  // কেবল অতীত তারিখ / আর্কাইভ ভিউ অথবা জরুরি অফলাইন ব্যাকআপে আর্কাইভ ডাটাবেজ ডাইনামিক লোড
+  const archiveData = await loadArchiveData();
+  let filteredBaseline = [];
+
+  if (activeDateKey === 'all') {
+    filteredBaseline = archiveData.map(evt => ({
+      ...evt,
+      dateKey: evt.published_at ? evt.published_at.slice(0, 10) : todayKey
+    }));
+  } else if (activeDateKey.length === 7) {
+    filteredBaseline = archiveData
+      .filter(evt => (evt.published_at ? evt.published_at.slice(0, 7) : '') === activeDateKey)
+      .map(evt => ({
+        ...evt,
+        dateKey: evt.published_at ? evt.published_at.slice(0, 10) : todayKey
+      }));
+  } else if (activeDateKey.length === 4) {
+    filteredBaseline = archiveData
+      .filter(evt => (evt.published_at ? evt.published_at.slice(0, 4) : '') === activeDateKey)
+      .map(evt => ({
+        ...evt,
+        dateKey: evt.published_at ? evt.published_at.slice(0, 10) : todayKey
+      }));
+  } else {
+    filteredBaseline = archiveData
+      .filter(evt => (evt.published_at ? evt.published_at.slice(0, 10) : '') === activeDateKey)
+      .map(evt => ({
+        ...evt,
+        dateKey: activeDateKey
+      }));
+
+    if (isToday && filteredBaseline.length === 0) {
+      filteredBaseline = archiveData.slice(0, 60).map(evt => ({
         ...evt,
         dateKey: evt.published_at ? evt.published_at.slice(0, 10) : todayKey
       }));
     }
   }
 
-  // ৩. ডুপ্লিকেট রিমুভ করে লাইভ নিউজকে শীর্ষে রাখা
   const allEvents = [...liveRss, ...filteredBaseline];
   const uniqueEvents = [];
   const seenTitles = new Set();
@@ -210,8 +208,6 @@ export async function getCompleteDistrictNewsCoverage(dateKey = null) {
     }
   });
 
-  // সময় অনুযায়ী নতুন থেকে পুরোনো ক্রমে সাজানো
   uniqueEvents.sort((a, b) => new Date(b.published_at || 0) - new Date(a.published_at || 0));
-
   return uniqueEvents;
 }

@@ -4,7 +4,6 @@
  * এবং চ্যানেল মেটাডাটা ব্যবস্থাপনা ইঞ্জিন।
  */
 
-import { REAL_MEDIA_NEWS_DATA } from '../data/realMediaNewsData.js';
 import { fetchLiveRssNews } from './liveRssService.js';
 import { getAccurateTimeAgo } from '../utils/dateUtils.js';
 

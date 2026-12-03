@@ -1,11 +1,8 @@
 /**
  * newsCrawlerService.js
- * বাংলাদেশের ৬৪ জেলার মাল্টি-চ্যানেল নিউজ এগ্রিগেটর ও রিয়েল মিডিয়া ইনজেশন সার্ভিস।
- * শীর্ষ জাতীয় গণমাধ্যম (প্রথম আলো, বিবিসি বাংলা, দৈনিক জনকণ্ঠ, চ্যানেল আই) থেকে
- * ১০০% আসল সংবাদ ও প্রামাণ্য ছবির সমন্বয়ে তৈরি।
+ * বাংলাদেশের ৬৪ জেলার মাল্টি-চ্যানেল নিউজ ও সময় সহায়ক ইউটিলিটি।
  */
 
-import { REAL_MEDIA_NEWS_DATA } from '../data/realMediaNewsData.js';
 import { toBanglaNumber } from '../utils/dateUtils.js';
 
 // আজকের তারিখ অনুযায়ী ডায়নামিক টাইমস্ট্যাম্প তৈরি
@@ -166,6 +163,3 @@ export const getSemanticNewsImage = (title = '', summary = '', category = '') =>
   // ডিফল্ট: আইন ও বিচার / জাতীয় সংবাদের আসল মিডিয়া ছবি
   return VERIFIED_NEWS_IMAGES.law_order;
 };
-
-// বাংলাদেশের ৬৪ জেলার শতভাগ আসল মিডিয়া সংবাদ ডাটাবেজ
-export const ZILLA_WISE_TODAY_NEWS = REAL_MEDIA_NEWS_DATA;

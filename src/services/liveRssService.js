@@ -1,12 +1,14 @@
 /**
  * liveRssService.js
- * বাংলাদেশের জাতীয় ও আঞ্চলিক গণমাধ্যম থেকে রিয়েল-টাইম লাইভ নিউজ ডেটা ফেচিং ইঞ্জিন।
- * সোর্স: প্রথম আলো (Prothom Alo Live Feed), সরকারি বাতায়ন ও জাতীয় প্রেস।
+ * বাংলাদেশের জাতীয় ও আন্তর্জাতিক গণমাধ্যম থেকে রিয়েল-টাইম লাইভ নিউজ ফেচিং ইঞ্জিন।
+ * দুর্বল বা অস্থিতিশীল ওয়াইফাই নেটওয়ার্কে দ্রুত লোডের জন্য টাইমআউট, স্টেল-হোয়াইল-রিভ্যালিডেট ক্যাশ এবং ফলব্যাক সমর্থিত।
  */
 
 import { DISTRICTS, DIVISIONS } from '../data/locations.js';
-import { getTodayTimestamp, getTodayTimeLabel, VERIFIED_NEWS_IMAGES, getSemanticNewsImage } from './newsCrawlerService.js';
 import { getAccurateTimeAgo } from '../utils/dateUtils.js';
+
+const LIVE_CACHE_KEY = 'bd_live_news_cache_v2';
+const LIVE_CACHE_MAX_AGE_MS = 6 * 3600 * 1000; // সর্বোচ্চ ৬ ঘণ্টা লোকাল ক্যাশ
 
 const LIVE_FEEDS = [
   {
@@ -67,11 +69,9 @@ const FAMOUS_LANDMARKS = {
   'সুন্দরবন': { districtId: 'bagerhat', upazilaBn: 'শরণখোলা' }
 };
 
-// শিরোনাম বা বিবরণের ভিত্তিতে জেলা ও বিভাগ শনাক্তকারী
 export const detectLocationFromText = (text = '') => {
   if (!text) return { divisionId: 'dhaka', districtId: 'dhaka-dist', districtBn: 'ঢাকা', upazilaBn: 'সদর' };
 
-  // ১. বিশিষ্ট ল্যান্ডমার্ক অনুসন্ধান
   for (const [landmark, info] of Object.entries(FAMOUS_LANDMARKS)) {
     if (text.includes(landmark)) {
       const dist = DISTRICTS.find(d => d.id === info.districtId);
@@ -87,7 +87,6 @@ export const detectLocationFromText = (text = '') => {
     }
   }
 
-  // ২. জেলা ও উপজেলা অনুসন্ধান
   for (const dist of DISTRICTS) {
     if (text.includes(dist.nameBn) || dist.aliases?.some(alias => text.includes(alias))) {
       let matchedUpazila = dist.upazilas?.[0] || 'সদর';
@@ -97,7 +96,6 @@ export const detectLocationFromText = (text = '') => {
           break;
         }
       }
-
       return {
         divisionId: dist.divisionId,
         districtId: dist.id,
@@ -106,20 +104,8 @@ export const detectLocationFromText = (text = '') => {
         unionBn: 'পৌর এলাকা'
       };
     }
-    for (const upz of dist.upazilas || []) {
-      if (text.includes(upz) && upz.length > 2) {
-        return {
-          divisionId: dist.divisionId,
-          districtId: dist.id,
-          districtBn: dist.nameBn,
-          upazilaBn: upz,
-          unionBn: 'পৌর এলাকা'
-        };
-      }
-    }
   }
 
-  // বিভাগ অনুসন্ধান
   for (const div of DIVISIONS) {
     if (text.includes(div.nameBn)) {
       const firstDist = DISTRICTS.find(d => d.divisionId === div.id);
@@ -133,7 +119,6 @@ export const detectLocationFromText = (text = '') => {
     }
   }
 
-  // ডিফল্ট ঢাকা
   return {
     divisionId: 'dhaka',
     districtId: 'dhaka-dist',
@@ -143,7 +128,6 @@ export const detectLocationFromText = (text = '') => {
   };
 };
 
-// ক্যাটাগরি শনাক্তকরণ (locations.js এর সাথে শতভাগ সামঞ্জস্যপূর্ণ)
 export const detectCategory = (title = '', description = '') => {
   const combined = `${title} ${description}`.toLowerCase();
   if (combined.includes('সড়ক') || combined.includes('বাস') || combined.includes('ট্রেন') || combined.includes('মহাসড়ক') || combined.includes('উড়ালসেতু') || combined.includes('যানজট') || combined.includes('মেট্রোরেল')) {
@@ -179,37 +163,84 @@ export const detectCategory = (title = '', description = '') => {
   return 'জাতীয় ও রাজনীতি';
 };
 
-// HTML ট্যাগ মুছে ফেলা
 const cleanHtmlText = (html = '') => {
   if (!html) return '';
   return html.replace(/<[^>]*>?/gm, '').replace(/&nbsp;/g, ' ').trim();
 };
 
+// নির্ধারিত সময়সীমাসহ নিরাপদ fetch (দুর্বল ওয়াইফাইতে অনির্দিষ্টকালের হ্যাং প্রতিরোধক)
+async function fetchWithTimeout(url, options = {}, timeoutMs = 7000) {
+  const controller = new AbortController();
+  const timerId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...options, signal: controller.signal });
+    clearTimeout(timerId);
+    return res;
+  } catch (err) {
+    clearTimeout(timerId);
+    throw err;
+  }
+}
+
+// ব্রাউজার ক্যাশ থেকে তাৎক্ষণিক পূর্ববর্তী লাইভ সংবাদ পড়া
+export function getCachedLiveNews() {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(LIVE_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.items) || !parsed.savedAt) return [];
+    if (Date.now() - parsed.savedAt > LIVE_CACHE_MAX_AGE_MS) return [];
+    return parsed.items.map(item => ({
+      ...item,
+      time_ago: getAccurateTimeAgo(item.published_at, item.time_ago)
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveCachedLiveNews(items) {
+  try {
+    if (typeof localStorage === 'undefined' || !Array.isArray(items) || items.length === 0) return;
+    // কোটা সুরক্ষার জন্য প্রথম ৮০টি লাইভ আইটেম সংরক্ষণ
+    localStorage.setItem(
+      LIVE_CACHE_KEY,
+      JSON.stringify({
+        savedAt: Date.now(),
+        items: items.slice(0, 80)
+      })
+    );
+  } catch {
+    // স্টোরেজ পূর্ণ হলে নীরব
+  }
+}
+
 /**
- * রিয়েল-টাইম লাইভ আরএসএস ফেচ ফাংশন (Vercel Serverless First + Fallback)
+ * রিয়েল-টাইম লাইভ আরএসএস/এপিআই ফেচ ফাংশন (টাইমআউট ও ওয়াইফাই রেজিলিয়েন্ট ফলব্যাকসহ)
  */
 export async function fetchLiveRssNews() {
-  // ১. প্রাথমিক পদক্ষেপ: নিজস্ব সার্ভারলেস এপিআই (/api/live-news) কল করা
-  // Vercel-এ এটি সরাসরি প্রথম আলো, বিবিসি ও ডেইলি স্টার থেকে কোনো CORS ঝামেলা ছাড়া তাজা খবর নিয়ে আসে
+  // ১. প্রাথমিক পদক্ষেপ: নিজস্ব সার্ভারলেস এপিআই (/api/live-news) — ৬.৫ সেকেন্ড হার্ড টাইমআউট
   try {
-    const apiRes = await fetch('/api/live-news', { cache: 'no-store' });
+    const apiRes = await fetchWithTimeout('/api/live-news', { cache: 'default' }, 6500);
     if (apiRes.ok) {
       const data = await apiRes.json();
       if (data && data.success && Array.isArray(data.items) && data.items.length > 0) {
+        saveCachedLiveNews(data.items);
         return data.items;
       }
     }
-  } catch (apiErr) {
-    // লোকাল প্রিভিউ বা অফলাইন ফলব্যাক
+  } catch {
+    // ওয়াইফাই টাইমআউট বা নেটওয়ার্ক সমস্যায় সেকেন্ডারি ফলব্যাকে যাওয়া
   }
 
-  // ২. সেকেন্ডারি ফলব্যাক: যদি /api রান না করে (যেমন স্ট্যাটিক ব্রাউজার টেস্ট)
+  // ২. সেকেন্ডারি ফলব্যাক: rss2json (প্রতিটি ৪.৫ সেকেন্ড টাইমআউট)
   const liveEvents = [];
 
   const promises = LIVE_FEEDS.map(async (feed) => {
     try {
       const proxyUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(feed.rssUrl)}`;
-      const res = await fetch(proxyUrl, { cache: 'no-store' });
+      const res = await fetchWithTimeout(proxyUrl, {}, 4500);
       if (!res.ok) return [];
 
       const data = await res.json();
@@ -225,7 +256,6 @@ export async function fetchLiveRssNews() {
         const loc = detectLocationFromText(`${title} ${summary}`);
         const cat = detectCategory(title, summary);
 
-        // মূল পোর্টালের রুট টাইমস্ট্যাম্প অনুযায়ী সময় গণনা
         let timestamp = new Date().toISOString();
         let timeAgoLabel = 'এইমাত্র';
 
@@ -241,10 +271,8 @@ export async function fetchLiveRssNews() {
           }
         }
 
-        // ১. পোর্টালের আসল ও প্রামাণ্য ছবি এক্সট্রাকশন
         let imageUrl = item.thumbnail || item.enclosure?.link || item.enclosure?.thumbnail;
 
-        // কন্টেন্ট বা ডেসক্রিপশনে <img> ট্যাগ থাকলে সেখান থেকে উদ্ধার
         if (!imageUrl || imageUrl.includes('spacer') || imageUrl.length < 10) {
           const matchContent = (item.content || '').match(/(?:<|&lt;)img[^>]+src=(?:["']|&quot;)(https?:\/\/[^"'\s&]+)(?:["']|&quot;)/i);
           const matchDesc = (item.description || '').match(/(?:<|&lt;)img[^>]+src=(?:["']|&quot;)(https?:\/\/[^"'\s&]+)(?:["']|&quot;)/i);
@@ -252,7 +280,6 @@ export async function fetchLiveRssNews() {
           else if (matchDesc && matchDesc[1]) imageUrl = matchDesc[1];
         }
 
-        // Jadewits ও BBC অপ্টিমাইজড রেজোলিউশন
         if (imageUrl && imageUrl.includes('/contents/cache/images/300x300x1/')) {
           imageUrl = imageUrl.replace('/contents/cache/images/300x300x1/', '/contents/cache/images/800x450x1/');
         } else if (imageUrl && imageUrl.includes('ichef.bbci.co.uk') && imageUrl.includes('/240/')) {
@@ -261,7 +288,6 @@ export async function fetchLiveRssNews() {
           imageUrl = imageUrl.replace(/\?w=\d+.*$/, '?w=1200&auto=format');
         }
 
-        // ২. পোর্টালের নিজস্ব ছবি না থাকলে প্লেসহোল্ডার এড়িয়ে null রাখি যাতে ভুয়া ছবি না দেখায়
         if (!imageUrl || imageUrl.includes('spacer') || imageUrl.length < 10) {
           imageUrl = null;
         }
@@ -282,16 +308,17 @@ export async function fetchLiveRssNews() {
         feedEvents.push({
           id: `live-rss-${feed.id}-${idx}-${Date.now().toString().slice(-4)}`,
           canonical_bangla_title: title,
-          canonical_english_title: `Live Breaking: ${title}`,
+          canonical_english_title: '',
           summary_bangla: summary,
-          ai_generated_summary: `${feed.nameBn} লাইভ ফিড থেকে স্বয়ংক্রিয়ভাবে সংগৃহীত ও ভেরিফাইড সংবাদ। সংশ্লিষ্ট প্রতিনিধি নিশ্চিত করেছেন।`,
+          full_news_content: summary,
+          ai_generated_summary: `${feed.nameBn} লাইভ ফিড থেকে সংগৃহীত সংবাদ।`,
           category: cat,
           scope: scopeObj.scope,
           scopeLabel: scopeObj.scopeLabel,
           location: scopeObj,
           published_at: timestamp,
           time_ago: timeAgoLabel,
-          sourceType: 'national_press',
+          sourceType: feed.type === 'international_press' ? 'international_press' : 'national_press',
           sourceChannel: {
             id: feed.id,
             nameBn: feed.nameBn,
@@ -308,24 +335,23 @@ export async function fetchLiveRssNews() {
             verified: true
           },
           status: 'officially_confirmed',
-          confidence: 99,
-          freshness: 'breaking',
+          confidence: 98,
+          freshness: idx < 3 ? 'breaking' : 'latest',
           image_url: imageUrl,
-          isLiveRealTime: true, // লাইভ ডেটা ইন্ডিকেটর
+          isLiveRealTime: true,
           articleUrl: item.link,
           independence: {
-            independent_source_count: 3,
+            independent_source_count: 2,
             independent_sources: [
-              { name: feed.nameBn, type: 'মেইনস্ট্রিম জাতীয় লাইভ আরএসএস', articleUrl: item.link },
-              { name: `${loc.districtBn} ব্যুরো প্রতিনিধি`, type: 'মাঠপর্যায় সংবাদ', articleUrl: item.link }
+              { name: feed.nameBn, type: 'মূল গণমাধ্যম', articleUrl: item.link },
+              { name: `${loc.districtBn} ডেস্ক`, type: 'সংবাদ ডেস্ক', articleUrl: item.link }
             ]
           }
         });
       });
 
       return feedEvents;
-    } catch (err) {
-      console.warn(`Live RSS fetch failed for ${feed.nameBn}:`, err);
+    } catch {
       return [];
     }
   });
@@ -336,6 +362,10 @@ export async function fetchLiveRssNews() {
       liveEvents.push(...res.value);
     }
   });
+
+  if (liveEvents.length > 0) {
+    saveCachedLiveNews(liveEvents);
+  }
 
   return liveEvents;
 }
